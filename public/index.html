@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Campus EquipFlow</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 24px auto; padding: 0 16px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    input, select, button { padding: 6px 10px; margin-right: 6px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+    #msg { color: #b91c1c; font-weight: 600; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <h1>Campus EquipFlow (학과 기자재 대여)</h1>
+  <div id="msg"></div>
+
+  <div class="card" id="loginCard">
+    <h3>로그인</h3>
+    <input id="email" placeholder="이메일" value="student@test.ac.kr" />
+    <input id="password" type="password" placeholder="비밀번호" value="Student1234!" />
+    <button onclick="login()">로그인</button>
+    <p>테스트 계정: student@test.ac.kr / Student1234! | staff@test.ac.kr / Staff1234!</p>
+  </div>
+
+  <div class="card" id="mainCard" style="display:none;">
+    <p><strong id="userInfo"></strong> <button onclick="logout()">로그아웃</button></p>
+
+    <div id="studentPanel" style="display:none;">
+      <h3>기자재 대여 신청</h3>
+      <select id="eqSelect"></select>
+      <input id="startDate" type="date" />
+      <input id="endDate" type="date" />
+      <button onclick="requestRental()">신청</button>
+    </div>
+
+    <h3>대여 현황</h3>
+    <table>
+      <thead>
+        <tr><th>ID</th><th>장비</th><th>신청자</th><th>기간</th><th>상태</th><th>동작</th></tr>
+      </thead>
+      <tbody id="rentalBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    let token = localStorage.getItem('token') || '';
+    let currentUser = JSON.parse(localStorage.getItem('user') || 'null');
+
+    function setMsg(t) { document.getElementById('msg').textContent = t || ''; }
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        ...opts,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        }
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '요청 실패');
+      return data;
+    }
+
+    async function login() {
+      try {
+        const data = await api('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: document.getElementById('email').value,
+            password: document.getElementById('password').value
+          })
+        });
+        token = data.token;
+        currentUser = data.user;
+        localStorage.setItem('token', token);
+        localStorage.setItem('user', JSON.stringify(currentUser));
+        setMsg('');
+        render();
+      } catch (e) { setMsg(e.message); }
+    }
+
+    function logout() {
+      token = ''; currentUser = null;
+      localStorage.clear();
+      render();
+    }
+
+    async function requestRental() {
+      try {
+        await api('/api/rentals', {
+          method: 'POST',
+          body: JSON.stringify({
+            equipment_id: Number(document.getElementById('eqSelect').value),
+            start_date: document.getElementById('startDate').value,
+            end_date: document.getElementById('endDate').value
+          })
+        });
+        setMsg('대여 신청이 등록되었습니다.');
+        loadData();
+      } catch (e) { setMsg(e.message); }
+    }
+
+    async function act(id, action) {
+      try {
+        await api(`/api/rentals/${id}/${action}`, { method: 'POST' });
+        setMsg(`${action} 처리 완료`);
+        loadData();
+      } catch (e) { setMsg(e.message); }
+    }
+
+    async function loadData() {
+      const eq = await api('/api/equipment');
+      const sel = document.getElementById('eqSelect');
+      sel.innerHTML = eq.filter(x => x.status === 'AVAILABLE')
+        .map(x => `<option value="${x.id}">${x.name}</option>`).join('');
+
+      const rentals = await api('/api/rentals');
+      const body = document.getElementById('rentalBody');
+      body.innerHTML = rentals.map(r => {
+        const btns = [];
+        if (currentUser.role === 'STUDENT' && r.status === 'PENDING') {
+          btns.push(`<button onclick="act(${r.id}, 'cancel')">취소</button>`);
+        }
+        if (currentUser.role === 'STAFF' && r.status === 'PENDING') {
+          btns.push(`<button onclick="act(${r.id}, 'approve')">승인</button>`);
+          btns.push(`<button onclick="act(${r.id}, 'reject')">거절</button>`);
+        }
+        if (currentUser.role === 'STAFF' && r.status === 'APPROVED') {
+          btns.push(`<button onclick="act(${r.id}, 'return')">반납</button>`);
+        }
+        return `<tr>
+          <td>${r.id}</td><td>${r.equipment_name}</td><td>${r.student_name}</td>
+          <td>${r.start_date} ~ ${r.end_date}</td><td>${r.status}</td>
+          <td>${btns.join(' ')}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    function render() {
+      const loggedIn = Boolean(token && currentUser);
+      document.getElementById('loginCard').style.display = loggedIn ? 'none' : 'block';
+      document.getElementById('mainCard').style.display = loggedIn ? 'block' : 'none';
+      if (loggedIn) {
+        document.getElementById('userInfo').textContent = `${currentUser.name} (${currentUser.role})`;
+        document.getElementById('studentPanel').style.display = currentUser.role === 'STUDENT' ? 'block' : 'none';
+        loadData();
+      }
+    }
+    render();
+  </script>
+</body>
+</html>
